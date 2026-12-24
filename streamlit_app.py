@@ -395,6 +395,14 @@ def main() -> None:
             else svc.config.class_names.index(target_class_opt)
         )
 
+        st.divider()
+        st.link_button(
+            "📊 Open MLflow UI ↗",
+            "http://localhost:5000",
+            use_container_width=True,
+            help="Opens local/Docker MLflow Tracking UI on port 5000",
+        )
+
     tab_inf, tab_arch, tab_onnx = st.tabs(
         ["🔬 Inference & Grad-CAM", "🧱 ResNet-50 Architecture", "⚡ ONNX Edge Benchmark"]
     )
