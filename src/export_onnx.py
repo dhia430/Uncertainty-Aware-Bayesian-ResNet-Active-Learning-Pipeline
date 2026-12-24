@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import time
 from pathlib import Path
 from typing import Dict, Tuple
@@ -48,10 +49,7 @@ def export_calibrated_onnx(
     calibrated = CalibratedResNet50(model, temperature=temperature).cpu().eval()
     dummy_input = torch.randn(1, 3, image_size, image_size, dtype=torch.float32)
 
-    torch.onnx.export(
-        calibrated,
-        dummy_input,
-        str(onnx_path),
+    export_kwargs = dict(
         export_params=True,
         opset_version=opset_version,
         do_constant_folding=True,
@@ -59,6 +57,10 @@ def export_calibrated_onnx(
         output_names=["logits"],
         dynamic_axes={"input": {0: "batch_size"}, "logits": {0: "batch_size"}},
     )
+    if "dynamo" in inspect.signature(torch.onnx.export).parameters:
+        export_kwargs["dynamo"] = False
+
+    torch.onnx.export(calibrated, dummy_input, str(onnx_path), **export_kwargs)
     return onnx_path
 
 
