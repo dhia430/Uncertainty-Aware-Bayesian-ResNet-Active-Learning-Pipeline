@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.env
+.DS_Store
+
+# Large dataset & experiment logs (keep trained checkpoint & calibration.json)
+data/raw/
+artifacts/mlruns/
+artifacts/*.onnx

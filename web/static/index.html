@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bayesian ResNet-50 — Clinical DR Triage & Uncertainty Lab</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">R50</div>
+      <div>
+        <h1>Bayesian ResNet-50 Diagnostic Lab</h1>
+        <p class="subtitle">APTOS 2019 Diabetic Retinopathy Triage · MC Dropout · Grad-CAM · ONNX Runtime</p>
+      </div>
+    </div>
+    <div class="status-pills" id="statusPills">
+      <span class="pill pill-neutral" id="devicePill">Device: loading...</span>
+      <span class="pill pill-neutral" id="weightsPill">Weights: loading...</span>
+      <span class="pill pill-neutral" id="bnPill">BN Eval: checking...</span>
+    </div>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab-btn active" data-tab="inference">Inference &amp; Grad-CAM</button>
+    <button class="tab-btn" data-tab="architecture">ResNet-50 Architecture</button>
+    <button class="tab-btn" data-tab="onnx">ONNX Edge Benchmark</button>
+  </nav>
+
+  <main class="container">
+    <!-- TAB 1: INFERENCE & GRAD-CAM -->
+    <section class="tab-panel active" id="tab-inference">
+      <div class="grid-layout">
+        <!-- Left Controls Column -->
+        <aside class="card controls-card">
+          <h2>1. Retinal Scan Input</h2>
+
+          <div class="dropzone" id="dropzone">
+            <input type="file" id="fileInput" accept="image/png,image/jpeg,image/webp" hidden />
+            <div class="dropzone-inner">
+              <div class="drop-icon">↑</div>
+              <p class="drop-title">Drop retinal fundus scan here</p>
+              <p class="drop-hint">or click to browse PNG / JPG</p>
+              <span class="selected-file" id="selectedFileName">No file selected</span>
+            </div>
+          </div>
+
+          <div class="samples-section">
+            <div class="section-label">Quick Test Scans (Synthetic)</div>
+            <div class="samples-grid" id="samplesGrid">
+              <div class="muted">Loading sample scans...</div>
+            </div>
+          </div>
+
+          <h2>2. Inference &amp; Calibration Parameters</h2>
+
+          <label class="toggle-row">
+            <span>Ben Graham Retinal Preprocessing</span>
+            <input type="checkbox" id="benGrahamToggle" checked />
+          </label>
+
+          <div class="control-group">
+            <div class="control-header">
+              <label for="backendSelect">Inference Runtime</label>
+            </div>
+            <select id="backendSelect" class="select-input">
+              <option value="pytorch">PyTorch Bayesian MC Dropout</option>
+              <option value="onnx_fp32">ONNX Runtime FP32 (Deterministic)</option>
+            </select>
+          </div>
+
+          <div class="control-group">
+            <div class="control-header">
+              <label for="mcPassesSlider">MC Dropout Passes (T)</label>
+              <span class="mono" id="mcPassesVal">20</span>
+            </div>
+            <input type="range" id="mcPassesSlider" min="5" max="30" step="1" value="20" />
+          </div>
+
+          <div class="control-group">
+            <div class="control-header">
+              <label for="tempSlider">Temperature Scaling (τ)</label>
+              <span class="mono" id="tempVal">1.00</span>
+            </div>
+            <input type="range" id="tempSlider" min="0.50" max="3.00" step="0.05" value="1.00" />
+          </div>
+
+          <div class="control-group">
+            <div class="control-header">
+              <label for="alphaSlider">Grad-CAM Overlay Opacity</label>
+              <span class="mono" id="alphaVal">0.45</span>
+            </div>
+            <input type="range" id="alphaSlider" min="0.10" max="0.80" step="0.05" value="0.45" />
+          </div>
+
+          <div class="control-group">
+            <div class="control-header">
+              <label for="targetClassSelect">Grad-CAM Target Grade</label>
+            </div>
+            <select id="targetClassSelect" class="select-input">
+              <option value="">Auto (Top-1 Predicted Class)</option>
+              <option value="0">0: No DR</option>
+              <option value="1">1: Mild</option>
+              <option value="2">2: Moderate</option>
+              <option value="3">3: Severe</option>
+              <option value="4">4: Proliferative DR</option>
+            </select>
+          </div>
+
+          <button class="btn-primary" id="runPredictBtn">Run Bayesian Inference</button>
+          <p class="hint-note" id="weightsNotice"></p>
+        </aside>
+
+        <!-- Right Results Column -->
+        <div class="results-col">
+          <!-- Triage Banner -->
+          <div class="card triage-card" id="triageCard">
+            <div class="triage-main">
+              <div>
+                <div class="section-label">Predicted Diagnosis</div>
+                <div class="pred-grade" id="predGradeText">Awaiting scan...</div>
+                <p class="triage-reason" id="triageReasonText">
+                  Upload a fundus image or click a quick test scan on the left to run MC Dropout + Grad-CAM.
+                </p>
+              </div>
+              <div class="triage-meta">
+                <span class="triage-badge badge-idle" id="triageBadge">READY</span>
+                <div class="meta-stat">Confidence: <strong id="confStat">—</strong></div>
+                <div class="meta-stat">Latency: <strong id="latencyStat">—</strong></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 3-up Visual Explainability -->
+          <div class="card">
+            <div class="card-header-row">
+              <h2>Visual Pipeline &amp; Grad-CAM (<code>layer4[-1]</code>)</h2>
+              <span class="mono muted" id="explainedClassBadge">Target: —</span>
+            </div>
+            <div class="visuals-grid">
+              <figure class="visual-box">
+                <img id="imgOriginal" alt="Original scan" />
+                <figcaption>Original Input (224×224)</figcaption>
+              </figure>
+              <figure class="visual-box">
+                <img id="imgPreprocessed" alt="Ben Graham normalized" />
+                <figcaption>Ben Graham Normalized</figcaption>
+              </figure>
+              <figure class="visual-box">
+                <img id="imgGradcam" alt="Grad-CAM overlay" />
+                <figcaption>Grad-CAM Spatial Attribution</figcaption>
+              </figure>
+            </div>
+          </div>
+
+          <!-- Posterior & Uncertainty Decomposition -->
+          <div class="two-col">
+            <div class="card">
+              <h2>Posterior Class Distribution <span class="mono muted">p̂(y|x) ± σ</span></h2>
+              <div class="prob-bars" id="probBars">
+                <div class="muted">Run inference to inspect 5-class MC Dropout probabilities.</div>
+              </div>
+            </div>
+
+            <div class="card">
+              <h2>Bayesian Uncertainty Decomposition</h2>
+              <div class="metrics-grid">
+                <div class="metric-tile">
+                  <div class="metric-label">Predictive Entropy H(y|x)</div>
+                  <div class="metric-value" id="metricEntropy">—</div>
+                  <div class="metric-sub">Total uncertainty (max 1.609 nats)</div>
+                </div>
+                <div class="metric-tile">
+                  <div class="metric-label">BALD Mutual Info I(y,θ|x)</div>
+                  <div class="metric-value" id="metricBald">—</div>
+                  <div class="metric-sub">Epistemic model ignorance</div>
+                </div>
+                <div class="metric-tile">
+                  <div class="metric-label">Expected Entropy E[H]</div>
+                  <div class="metric-value" id="metricAleatoric">—</div>
+                  <div class="metric-sub">Aleatoric / data ambiguity</div>
+                </div>
+                <div class="metric-tile">
+                  <div class="metric-label">Passes &amp; Temp</div>
+                  <div class="metric-value" id="metricConfig">—</div>
+                  <div class="metric-sub" id="metricBackendSub">Backend: —</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: RESNET-50 ARCHITECTURE -->
+    <section class="tab-panel" id="tab-architecture">
+      <div class="card">
+        <h2>Bayesian ResNet-50 Bottleneck Architecture</h2>
+        <p class="arch-intro">
+          ResNet-50 resolves vanishing gradients in deep CNNs via residual skip connections
+          <code>y = F(x, {W_i}) + x</code>, creating a direct gradient highway <code>∂L/∂x = (∂L/∂y)·(1 + ∂F/∂x)</code>.
+          We insert dual <code>Dropout(p=0.25)</code> layers in the classification head and lock
+          <code>BatchNorm2d</code> layers in <code>eval()</code> mode during MC Dropout inference.
+        </p>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Stage</th>
+                <th>Output Resolution</th>
+                <th>Block Structure &amp; Channels</th>
+                <th>Role in Pipeline</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Stem (conv1 + pool)</strong></td>
+                <td><code>56 × 56</code></td>
+                <td>7×7 conv (64, stride 2) → 3×3 MaxPool</td>
+                <td>Low-level edges, color gradients, vessel boundaries (frozen in Stage 1 &amp; 2).</td>
+              </tr>
+              <tr>
+                <td><strong>Stage 1 (conv2_x)</strong></td>
+                <td><code>56 × 56</code></td>
+                <td>3 × Bottleneck [64 → 64 → 256]</td>
+                <td>Fine textures &amp; micro-patterns; frozen during transfer learning.</td>
+              </tr>
+              <tr>
+                <td><strong>Stage 2 (conv3_x)</strong></td>
+                <td><code>28 × 28</code></td>
+                <td>4 × Bottleneck [128 → 128 → 512]</td>
+                <td>Local structural motifs across medium receptive fields.</td>
+              </tr>
+              <tr>
+                <td><strong>Stage 3 (conv4_x)</strong></td>
+                <td><code>14 × 14</code></td>
+                <td>6 × Bottleneck [256 → 256 → 1024]</td>
+                <td>Unfrozen in Stage 2 (<code>CosineAnnealingLR</code>) for domain semantics.</td>
+              </tr>
+              <tr>
+                <td><strong>Stage 4 (conv5_x)</strong></td>
+                <td><code>7 × 7</code></td>
+                <td>3 × Bottleneck [512 → 512 → 2048]</td>
+                <td>Target feature map for pure-PyTorch Grad-CAM (<code>layer4[-1]</code>).</td>
+              </tr>
+              <tr>
+                <td><strong>Bayesian Head</strong></td>
+                <td><code>1 × 1 (2048-d) → 5</code></td>
+                <td>GAP → Dropout(0.25) → Linear(2048,512) → ReLU → Dropout(0.25) → Linear(512,5)</td>
+                <td>2048-d vectors for UMAP + T=20 stochastic MC Dropout passes.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="arch-live-stats" id="archLiveStats"></div>
+      </div>
+    </section>
+
+    <!-- TAB 3: ONNX EDGE BENCHMARK -->
+    <section class="tab-panel" id="tab-onnx">
+      <div class="card">
+        <div class="card-header-row">
+          <div>
+            <h2>ONNX Runtime Export, Parity Verification &amp; INT8 Benchmark</h2>
+            <p class="muted">
+              Exports <code>CalibratedResNet50</code> to <code>artifacts/resnet50_calibrated.onnx</code> (opset 17),
+              verifies PyTorch parity (<code>max_abs_diff &lt; 1e-4</code>), applies dynamic INT8 quantization,
+              and benchmarks single-image CPU latency.
+            </p>
+          </div>
+          <button class="btn-primary" id="runBenchmarkBtn">Export &amp; Benchmark ONNX</button>
+        </div>
+
+        <div class="bench-controls">
+          <div class="control-group inline">
+            <label for="benchRunsInput">Benchmark Runs:</label>
+            <input type="number" id="benchRunsInput" class="number-input" value="40" min="10" max="100" />
+          </div>
+          <div class="parity-pill" id="parityResult">Not benchmarked yet</div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Runtime</th>
+                <th>Avg Latency (ms / image)</th>
+                <th>Throughput (FPS)</th>
+                <th>Artifact Size (MB)</th>
+              </tr>
+            </thead>
+            <tbody id="benchmarkTableBody">
+              <tr>
+                <td colspan="4" class="muted">Click "Export &amp; Benchmark ONNX" to run export, parity check, and latency profiling.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

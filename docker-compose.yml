@@ -1,0 +1,25 @@
+services:
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: bayesian-resnet50-triage:latest
+    container_name: bayesian-resnet50-web
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./artifacts:/app/artifacts
+    command: ["python", "-m", "uvicorn", "web.app:app", "--host", "0.0.0.0", "--port", "8000"]
+    restart: unless-stopped
+
+  mlflow:
+    image: bayesian-resnet50-triage:latest
+    container_name: bayesian-resnet50-mlflow
+    depends_on:
+      - web
+    ports:
+      - "5000:5000"
+    volumes:
+      - ./artifacts:/app/artifacts
+    command: ["mlflow", "ui", "--backend-store-uri", "file:///app/artifacts/mlruns", "--host", "0.0.0.0", "--port", "5000"]
+    restart: unless-stopped
